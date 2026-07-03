@@ -12,14 +12,19 @@ interface SeatCardProps {
   now: number;
   /** 省略した場合は読み取り専用(観戦ディスプレイなど)として表示し、クリック操作を無効にする。 */
   onToggle?: () => void;
+  /** API通信中であることを示す。ボタンを無効化し、スピナーを表示する。 */
+  isPending?: boolean;
   /** 観戦ディスプレイなど、遠くから見る大画面用に文字・カードを大きく表示する。 */
   large?: boolean;
 }
 
-export function SeatCard({ seatNumber, xPercent, yPercent, seat, playerName, now, onToggle, large }: SeatCardProps) {
+export function SeatCard({ seatNumber, xPercent, yPercent, seat, playerName, now, onToggle, isPending, large }: SeatCardProps) {
   const isOccupied = Boolean(seat?.player_id);
   const isInteractive = isOccupied && Boolean(onToggle);
-  const display = seat ? computeSeatTimerDisplay(seat, now) : null;
+  // 空席はremaining_secondsが既定値の0になっているため、占有チェックをせずに
+  // 表示計算すると「持ち時間切れ」と同じ赤色になってしまう。空席は計算自体をスキップし、
+  // 常にニュートラルな見た目(空席ラベルのみ)にする。
+  const display = isOccupied && seat ? computeSeatTimerDisplay(seat, now) : null;
 
   const phaseStyles = !display
     ? "bg-zinc-800 border-zinc-700"
@@ -45,28 +50,38 @@ export function SeatCard({ seatNumber, xPercent, yPercent, seat, playerName, now
     <button
       type="button"
       onClick={onToggle}
-      disabled={!isInteractive}
-      className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border-2 text-white shadow-lg transition-colors ${phaseStyles} ${
-        isInteractive ? "cursor-pointer" : "cursor-default"
-      } ${isOccupied ? "" : "opacity-50"}`}
+      disabled={!isInteractive || isPending}
+      className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border-2 text-white shadow-lg ${phaseStyles} ${
+        isPending
+          ? "scale-95 border-white opacity-75 transition-all duration-75"
+          : "transition-colors"
+      } ${isInteractive && !isPending ? "cursor-pointer" : "cursor-default"} ${isOccupied ? "" : "opacity-50"}`}
       style={{
         left: `${xPercent}%`,
         top: `${yPercent}%`,
-        width: large ? "clamp(120px, 29cqmin, 400px)" : "clamp(56px, 15cqmin, 124px)",
-        padding: large ? "clamp(4px, 1.6cqmin, 14px)" : "clamp(3px, 1.4cqmin, 8px)",
-        gap: large ? "clamp(1px, 0.5cqmin, 4px)" : "clamp(1px, 0.5cqmin, 4px)",
+        width: large ? "min(29cqmin, 400px)" : "clamp(56px, 15cqmin, 124px)",
+        padding: large ? "min(1.6cqmin, 14px)" : "clamp(3px, 1.4cqmin, 8px)",
+        gap: large ? "min(0.5cqmin, 4px)" : "clamp(1px, 0.5cqmin, 4px)",
       }}
     >
+      {isPending && (
+        <span className="absolute right-1 top-1 pointer-events-none">
+          <svg className="h-3 w-3 animate-spin text-white" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+          </svg>
+        </span>
+      )}
       {large ? (
         <>
           <span
             className="max-w-full truncate font-semibold"
-            style={{ fontSize: "clamp(16px, 4.4cqmin, 38px)" }}
+            style={{ fontSize: "min(4.4cqmin, 38px)" }}
           >
             {seatNumber}: {playerName ?? (isOccupied ? "..." : "空席")}
           </span>
           {display && (
-            <span className="font-bold tabular-nums" style={{ fontSize: "clamp(18px, 6.2cqmin, 72px)" }}>
+            <span className="font-bold tabular-nums" style={{ fontSize: "min(6.2cqmin, 72px)" }}>
               {formatSeconds(bigValue)}
             </span>
           )}

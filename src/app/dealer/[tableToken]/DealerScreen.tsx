@@ -3,11 +3,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { PokerTableLayout } from "@/components/dealer/PokerTableLayout";
 import { SeatCard } from "@/components/dealer/SeatCard";
-import { DealerControls } from "@/components/dealer/DealerControls";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
 import { useRealtimePlayers } from "@/hooks/useRealtimePlayers";
 import { useNowTick } from "@/hooks/useNowTick";
 import { useServerClockOffset } from "@/hooks/useServerClockOffset";
+import { FullscreenButton } from "@/components/FullscreenButton";
 import type { PlayerRow, SeatAssignmentRow } from "@/types/db";
 
 interface DealerScreenProps {
@@ -18,6 +18,14 @@ interface DealerScreenProps {
   initialSeats: SeatAssignmentRow[];
   initialPlayers: PlayerRow[];
 }
+
+const DEALER_LARGE_ASPECT_RATIO = 2;
+const DEALER_LARGE_SEAT_LAYOUT = {
+  radiusXPercent: 33,
+  radiusYPercent: 36,
+  centerYPercent: 46,
+  gapDegrees: 50,
+};
 
 async function postTimerAction(path: string, body: Record<string, unknown>) {
   const res = await fetch(path, {
@@ -45,6 +53,7 @@ export function DealerScreen({
   const clockOffsetMs = useServerClockOffset();
   const now = rawNow + clockOffsetMs;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingSeats, setPendingSeats] = useState<Set<number>>(new Set());
 
   const playerNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -58,40 +67,16 @@ export function DealerScreen({
     return map;
   }, [seats]);
 
-  const occupiedSeatNumbers = useMemo(
-    () =>
-      Array.from(seatsByNumber.values())
-        .filter((s) => s.player_id)
-        .map((s) => s.seat_number)
-        .sort((a, b) => a - b),
-    [seatsByNumber]
-  );
-
-  const activeSeat = useMemo(() => seats.find((s) => s.is_active_seat), [seats]);
-
-  const nextSeatNumber = useMemo(() => {
-    if (occupiedSeatNumbers.length === 0) return null;
-    if (!activeSeat) return occupiedSeatNumbers[0];
-    const idx = occupiedSeatNumbers.indexOf(activeSeat.seat_number);
-    return occupiedSeatNumbers[(idx + 1) % occupiedSeatNumbers.length];
-  }, [occupiedSeatNumbers, activeSeat]);
-
-  const handleNext = useCallback(async () => {
-    if (nextSeatNumber == null) return;
-    try {
-      setErrorMessage(null);
-      await postTimerAction("/api/timer/start", { tableId, seatNumber: nextSeatNumber });
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "操作に失敗しました");
-    }
-  }, [tableId, nextSeatNumber]);
-
   const handleToggleSeat = useCallback(
     async (seatNumber: number) => {
+      if (pendingSeats.has(seatNumber)) return;
       const seat = seatsByNumber.get(seatNumber);
       if (!seat?.player_id) return;
+
+      setPendingSeats(prev => new Set(prev).add(seatNumber));
+      setErrorMessage(null);
+
       try {
-        setErrorMessage(null);
         if (seat.is_active_seat) {
           await postTimerAction("/api/timer/stop", { tableId, seatNumber });
         } else {
@@ -99,20 +84,33 @@ export function DealerScreen({
         }
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : "操作に失敗しました");
+      } finally {
+        setPendingSeats(prev => {
+          const next = new Set(prev);
+          next.delete(seatNumber);
+          return next;
+        });
       }
     },
-    [tableId, seatsByNumber]
+    [tableId, seatsByNumber, pendingSeats]
   );
 
   return (
-    <div className="flex h-screen w-full flex-col items-center gap-2 overflow-hidden bg-zinc-950 px-2 py-2">
-      <DealerControls onNext={handleNext} nextDisabled={nextSeatNumber == null} tableLabel={tableLabel} />
+    <div className="relative flex h-screen w-full flex-col items-center overflow-hidden bg-zinc-950">
+      <FullscreenButton />
+      <h1 className="absolute left-3 top-2 z-10 rounded bg-zinc-800/80 px-3 py-1 text-xl font-bold text-zinc-100">
+        {tableLabel}
+      </h1>
       {errorMessage && (
-        <p className="w-full max-w-5xl rounded bg-red-900/60 px-4 py-2 text-sm text-red-100">{errorMessage}</p>
+        <p className="absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded bg-red-900/80 px-4 py-2 text-sm text-red-100">
+          {errorMessage}
+        </p>
       )}
-      <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+      <div className="flex h-full w-full flex-1 items-center justify-center">
         <PokerTableLayout
           large
+          largeAspectRatio={DEALER_LARGE_ASPECT_RATIO}
+          largeSeatLayoutOptions={DEALER_LARGE_SEAT_LAYOUT}
           seatCount={seatCount}
           renderSeat={(seatNumber, x, y) => {
             const seat = seatsByNumber.get(seatNumber);
@@ -126,6 +124,7 @@ export function DealerScreen({
                 seat={seat}
                 playerName={seat?.player_id ? playerNameById.get(seat.player_id) : undefined}
                 now={now}
+                isPending={pendingSeats.has(seatNumber)}
                 onToggle={() => handleToggleSeat(seatNumber)}
               />
             );
