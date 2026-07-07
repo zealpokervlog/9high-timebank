@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRealtimeEvent } from "@/hooks/useRealtimeEvent";
 import { useRealtimePlayers } from "@/hooks/useRealtimePlayers";
 import { useNowTick } from "@/hooks/useNowTick";
+import { useServerClockOffset } from "@/hooks/useServerClockOffset";
 import { LogoutButton } from "@/components/admin/LogoutButton";
 import { EventSettingsForm } from "@/components/admin/EventSettingsForm";
 import { MinutesSecondsInput } from "@/components/admin/MinutesSecondsInput";
@@ -120,7 +121,9 @@ function PlayerTimeCell({
 export function AdminDashboard({ event, initialTables, initialPlayers, initialSeats }: AdminDashboardProps) {
   const { tables, seats } = useRealtimeEvent(event.id, initialTables, initialSeats);
   const players = useRealtimePlayers(event.id, initialPlayers);
-  const now = useNowTick();
+  const rawNow = useNowTick();
+  const clockOffsetMs = useServerClockOffset();
+  const now = rawNow + clockOffsetMs;
   const [error, setError] = useState<string | null>(null);
 
   const [tableLabel, setTableLabel] = useState("");
@@ -163,6 +166,11 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
         .filter((s) => !s.player_id)
         .sort((a, b) => (tableLabelById.get(a.table_id) ?? "").localeCompare(tableLabelById.get(b.table_id) ?? "") || a.seat_number - b.seat_number),
     [seats, tableLabelById]
+  );
+
+  const vacatedCount = useMemo(
+    () => players.filter((p) => !seatByPlayerId.has(p.id)).length,
+    [players, seatByPlayerId]
   );
 
   // プレイヤー名(A3, B1など)は最初に座った場所の名残なので、試合中に席移動が起きると
@@ -307,6 +315,30 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
       setError(err instanceof Error ? err.message : "退席処理に失敗しました");
     } finally {
       setPlayerPending(seat.player_id, false);
+    }
+  }
+
+  async function handleDelete(playerId: string, playerName: string) {
+    if (!window.confirm(`「${playerName}」を削除しますか？この操作は元に戻せません。`)) return;
+    if (pendingPlayerIds.has(playerId)) return;
+    setError(null);
+    setPlayerPending(playerId, true);
+    try {
+      await postJson("/api/admin/players/delete", { playerId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "削除に失敗しました");
+    } finally {
+      setPlayerPending(playerId, false);
+    }
+  }
+
+  async function handleDeleteVacated() {
+    if (!window.confirm(`退席中の${vacatedCount}人を全員削除しますか？この操作は元に戻せません。`)) return;
+    setError(null);
+    try {
+      await postJson("/api/admin/players/delete-vacated", { eventId: event.id });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "一括削除に失敗しました");
     }
   }
 
@@ -495,6 +527,18 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
             </button>
           </form>
 
+          {vacatedCount > 0 && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleDeleteVacated}
+                className="rounded-md border border-red-800 px-3 py-1.5 text-sm text-red-400 hover:bg-red-900/40"
+              >
+                退席者を全員削除（{vacatedCount}人）
+              </button>
+            </div>
+          )}
+
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-zinc-500">
@@ -571,16 +615,28 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
                         </select>
                       </td>
                       <td className="py-2">
-                        {seat && (
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleVacate(seat)}
-                            className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            退席させる
-                          </button>
-                        )}
+                        <div className="flex gap-2">
+                          {seat && (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleVacate(seat)}
+                              className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              退席させる
+                            </button>
+                          )}
+                          {!seat && (
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleDelete(player.id, player.display_name)}
+                              className="rounded-md border border-red-800 px-2 py-1 text-xs text-red-400 hover:bg-red-900/40 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              削除
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   </Fragment>
