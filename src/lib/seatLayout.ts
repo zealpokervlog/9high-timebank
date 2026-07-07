@@ -23,6 +23,7 @@ const DEFAULT_OPTIONS: Required<SeatLayoutOptions> = {
   radiusYPercent: 36,
   centerXPercent: 50,
   centerYPercent: 44,
+  dealerAtTop: false,
 };
 
 /**
