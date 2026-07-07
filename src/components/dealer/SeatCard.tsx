@@ -38,6 +38,11 @@ export function SeatCard({ seatNumber, xPercent, yPercent, seat, playerName, now
             ? "bg-amber-600 border-amber-400"
             : "bg-zinc-800 border-zinc-700";
 
+  const activeStyles =
+    display?.isRunning && !display.isTimedOut && !isPending
+      ? "ring-2 ring-white ring-offset-2 ring-offset-zinc-950 shadow-[0_0_18px_4px_rgba(255,255,255,0.45)] scale-[1.06]"
+      : "";
+
   const bigValue = display
     ? display.phase === "grace" || display.phase === "depleted"
       ? display.graceSeconds
@@ -51,10 +56,10 @@ export function SeatCard({ seatNumber, xPercent, yPercent, seat, playerName, now
       type="button"
       onClick={onToggle}
       disabled={!isInteractive || isPending}
-      className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border-2 text-white shadow-lg ${phaseStyles} ${
+      className={`absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl border-2 text-white ${phaseStyles} ${activeStyles} ${
         isPending
           ? "scale-95 border-white opacity-75 transition-all duration-75"
-          : "transition-colors"
+          : "transition-[transform,box-shadow] duration-150"
       } ${isInteractive && !isPending ? "cursor-pointer" : "cursor-default"} ${isOccupied ? "" : "opacity-50"}`}
       style={{
         left: `${xPercent}%`,
