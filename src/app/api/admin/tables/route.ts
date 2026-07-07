@@ -14,6 +14,21 @@ export async function POST(request: Request) {
   }
 
   const supabase = getSupabaseServiceClient();
+
+  // 同じイベント内に同名のテーブルがあると、プレイヤー一覧のテーブル別グルーピング表示が
+  // 区別できなくなってしまうため、作成時に重複を防ぐ(大文字小文字・前後の空白の違いは同一視する)。
+  const { data: existingTables, error: existingTablesError } = await supabase
+    .from("tables")
+    .select("label")
+    .eq("event_id", eventId);
+  if (existingTablesError) {
+    return NextResponse.json({ error: existingTablesError.message }, { status: 400 });
+  }
+  const normalizedLabel = label.trim().toLowerCase();
+  if (existingTables?.some((t) => t.label.trim().toLowerCase() === normalizedLabel)) {
+    return NextResponse.json({ error: `テーブル名「${label}」は既に使われています` }, { status: 400 });
+  }
+
   const { data: table, error: tableError } = await supabase
     .from("tables")
     .insert({ event_id: eventId, label, seat_count: resolvedSeatCount })

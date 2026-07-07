@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRealtimeEvent } from "@/hooks/useRealtimeEvent";
 import { useRealtimePlayers } from "@/hooks/useRealtimePlayers";
@@ -128,8 +128,22 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
   const [playerName, setPlayerName] = useState("");
   const [playerGraceOverride, setPlayerGraceOverride] = useState("");
   const [playerTimebankOverride, setPlayerTimebankOverride] = useState(event.default_timebank_seconds);
+  const [playerSeatId, setPlayerSeatId] = useState("");
   const [dragOverSeatId, setDragOverSeatId] = useState<string | null>(null);
   const [vacateDragOver, setVacateDragOver] = useState(false);
+  const [isCreatingTable, setIsCreatingTable] = useState(false);
+  const [isCreatingPlayer, setIsCreatingPlayer] = useState(false);
+  // 連打・ドラッグの二重発火で同じプレイヤーに対する移動/退席を多重送信しないためのガード。
+  const [pendingPlayerIds, setPendingPlayerIds] = useState<Set<string>>(new Set());
+
+  function setPlayerPending(playerId: string, pending: boolean) {
+    setPendingPlayerIds((prev) => {
+      const next = new Set(prev);
+      if (pending) next.add(playerId);
+      else next.delete(playerId);
+      return next;
+    });
+  }
 
   const tableLabelById = useMemo(() => {
     const map = new Map<string, string>();
@@ -151,22 +165,47 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
     [seats, tableLabelById]
   );
 
+  // プレイヤー名(A3, B1など)は最初に座った場所の名残なので、試合中に席移動が起きると
+  // 実際の現在地とズレてしまう。一覧は名前ではなく現在の卓・席番号で並べる。
+  const sortedPlayers = useMemo(
+    () =>
+      [...players].sort((a, b) => {
+        const seatA = seatByPlayerId.get(a.id);
+        const seatB = seatByPlayerId.get(b.id);
+        if (seatA && seatB) {
+          const labelA = tableLabelById.get(seatA.table_id) ?? "";
+          const labelB = tableLabelById.get(seatB.table_id) ?? "";
+          return labelA.localeCompare(labelB) || seatA.seat_number - seatB.seat_number;
+        }
+        if (seatA && !seatB) return -1;
+        if (!seatA && seatB) return 1;
+        return 0;
+      }),
+    [players, seatByPlayerId, tableLabelById]
+  );
+
   async function handleCreateTable(e: React.FormEvent) {
     e.preventDefault();
+    if (isCreatingTable) return;
     setError(null);
+    setIsCreatingTable(true);
     try {
       await postJson("/api/admin/tables", { eventId: event.id, label: tableLabel, seatCount });
       setTableLabel("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "テーブル作成に失敗しました");
+    } finally {
+      setIsCreatingTable(false);
     }
   }
 
   async function handleCreatePlayer(e: React.FormEvent) {
     e.preventDefault();
+    if (isCreatingPlayer) return;
     setError(null);
+    setIsCreatingPlayer(true);
     try {
-      await postJson("/api/admin/players", {
+      const { player } = await postJson("/api/admin/players", {
         eventId: event.id,
         displayName: playerName,
         graceSecondsOverride: playerGraceOverride === "" ? null : Number(playerGraceOverride),
@@ -175,8 +214,29 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
       setPlayerName("");
       setPlayerGraceOverride("");
       setPlayerTimebankOverride(event.default_timebank_seconds);
+      setPlayerSeatId("");
+      if (playerSeatId) {
+        const target = seats.find((s) => s.id === playerSeatId);
+        if (target) {
+          try {
+            await postJson("/api/timer/move", {
+              playerId: player.id,
+              toTableId: target.table_id,
+              toSeatNumber: target.seat_number,
+            });
+          } catch (moveErr) {
+            setError(
+              `プレイヤー「${player.display_name}」は作成されましたが、席への着席に失敗しました(未着席のまま登録されています): ${
+                moveErr instanceof Error ? moveErr.message : "不明なエラー"
+              }`
+            );
+          }
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "プレイヤー作成に失敗しました");
+    } finally {
+      setIsCreatingPlayer(false);
     }
   }
 
@@ -203,13 +263,17 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
 
   async function handleMove(playerId: string, seatId: string) {
     if (!seatId) return;
+    if (pendingPlayerIds.has(playerId)) return;
     const target = seats.find((s) => s.id === seatId);
     if (!target) return;
     setError(null);
+    setPlayerPending(playerId, true);
     try {
       await postJson("/api/timer/move", { playerId, toTableId: target.table_id, toSeatNumber: target.seat_number });
     } catch (err) {
       setError(err instanceof Error ? err.message : "移動に失敗しました");
+    } finally {
+      setPlayerPending(playerId, false);
     }
   }
 
@@ -234,11 +298,15 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
   }
 
   async function handleVacate(seat: SeatAssignmentRow) {
+    if (!seat.player_id || pendingPlayerIds.has(seat.player_id)) return;
     setError(null);
+    setPlayerPending(seat.player_id, true);
     try {
       await postJson("/api/admin/seats/vacate", { tableId: seat.table_id, seatNumber: seat.seat_number });
     } catch (err) {
       setError(err instanceof Error ? err.message : "退席処理に失敗しました");
+    } finally {
+      setPlayerPending(seat.player_id, false);
     }
   }
 
@@ -311,7 +379,8 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
             </label>
             <button
               type="submit"
-              className="rounded-md bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500"
+              disabled={isCreatingTable}
+              className="rounded-md bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               テーブルを追加
             </button>
@@ -337,17 +406,20 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
                     {tableSeats.map((seat) => {
                       const player = players.find((p) => p.id === seat.player_id);
                       const isDragOver = dragOverSeatId === seat.id;
+                      const isPending = Boolean(player) && pendingPlayerIds.has(player!.id);
                       return (
                         <div
                           key={seat.id}
-                          draggable={Boolean(player)}
-                          onDragStart={(e) => player && handleDragStart(e, player.id)}
+                          draggable={Boolean(player) && !isPending}
+                          onDragStart={(e) => player && !isPending && handleDragStart(e, player.id)}
                           onDragOver={(e) => handleDragOver(e, seat)}
                           onDragLeave={() => setDragOverSeatId((prev) => (prev === seat.id ? null : prev))}
                           onDrop={(e) => handleDrop(e, seat)}
                           className={`rounded px-2 py-1 ${
                             player ? "cursor-grab bg-amber-900/60 text-amber-100 active:cursor-grabbing" : "text-zinc-500"
-                          } ${isDragOver ? "bg-emerald-700 text-white ring-2 ring-emerald-400" : !player ? "bg-zinc-800" : ""}`}
+                          } ${isDragOver ? "bg-emerald-700 text-white ring-2 ring-emerald-400" : !player ? "bg-zinc-800" : ""} ${
+                            isPending ? "opacity-50" : ""
+                          }`}
                         >
                           {seat.seat_number}: {player?.display_name ?? "空席"}
                         </div>
@@ -399,9 +471,25 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
                 className="w-32 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-zinc-100"
               />
             </label>
+            <label className="flex flex-col gap-1 text-sm text-zinc-400">
+              着席させる席(任意)
+              <select
+                value={playerSeatId}
+                onChange={(e) => setPlayerSeatId(e.target.value)}
+                className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1.5 text-zinc-100"
+              >
+                <option value="">未着席のまま</option>
+                {emptySeats.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {tableLabelById.get(s.table_id) ?? "?"} - {s.seat_number}番
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="submit"
-              className="rounded-md bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500"
+              disabled={isCreatingPlayer}
+              className="rounded-md bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               プレイヤーを追加
             </button>
@@ -418,62 +506,84 @@ export function AdminDashboard({ event, initialTables, initialPlayers, initialSe
               </tr>
             </thead>
             <tbody>
-              {players.map((player) => {
+              {sortedPlayers.map((player, index) => {
                 const seat = seatByPlayerId.get(player.id);
                 const isDepleted = Boolean(seat) && seat!.remaining_seconds <= 0;
+                const isPending = pendingPlayerIds.has(player.id);
+                const groupLabel = seat ? tableLabelById.get(seat.table_id) ?? "?" : "未着席";
+                const prevSeat = index > 0 ? seatByPlayerId.get(sortedPlayers[index - 1].id) : undefined;
+                const prevGroupLabel =
+                  index === 0 ? null : prevSeat ? tableLabelById.get(prevSeat.table_id) ?? "?" : "未着席";
+                const showGroupHeader = groupLabel !== prevGroupLabel;
                 return (
-                  <tr key={player.id} className="border-t border-zinc-800">
-                    <td className="py-2">
-                      {player.display_name}
-                      {isDepleted && (
-                        <span className="ml-2 rounded bg-rose-900 px-1.5 py-0.5 text-[10px] text-rose-200">
-                          持ち時間切れ
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 text-zinc-400">
-                      {seat ? `${tableLabelById.get(seat.table_id) ?? "?"} - ${seat.seat_number}番` : "未着席"}
-                    </td>
-                    <td className="py-2">
-                      <PlayerTimeCell
-                        seat={seat}
-                        fallbackSeconds={player.timebank_seconds_override ?? event.default_timebank_seconds}
-                        now={now}
-                        title={seat ? "現在の持ち時間をこの値に設定" : "次回着席時の持ち時間をこの値に設定"}
-                        onSubmit={(value) => handleSetPlayerTime(player, seat, value)}
-                      />
-                    </td>
-                    <td className="py-2">
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          handleMove(player.id, e.target.value);
-                          e.target.value = "";
-                        }}
-                        className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-100"
-                      >
-                        <option value="" disabled>
-                          席を選択
-                        </option>
-                        {emptySeats.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {tableLabelById.get(s.table_id) ?? "?"} - {s.seat_number}番
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="py-2">
-                      {seat && (
-                        <button
-                          type="button"
-                          onClick={() => handleVacate(seat)}
-                          className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                  <Fragment key={player.id}>
+                    {showGroupHeader && (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className={`text-center text-xs font-semibold uppercase tracking-wide text-zinc-500 ${
+                            index === 0 ? "pb-1" : "border-t-2 border-zinc-700 pb-1 pt-4"
+                          }`}
                         >
-                          退席させる
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+                          {groupLabel}
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="border-t border-zinc-800">
+                      <td className="py-2">
+                        {player.display_name}
+                        {isDepleted && (
+                          <span className="ml-2 rounded bg-rose-900 px-1.5 py-0.5 text-[10px] text-rose-200">
+                            持ち時間切れ
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 text-zinc-400">
+                        {seat ? `${tableLabelById.get(seat.table_id) ?? "?"} - ${seat.seat_number}番` : "未着席"}
+                      </td>
+                      <td className="py-2">
+                        <PlayerTimeCell
+                          seat={seat}
+                          fallbackSeconds={player.timebank_seconds_override ?? event.default_timebank_seconds}
+                          now={now}
+                          title={seat ? "現在の持ち時間をこの値に設定" : "次回着席時の持ち時間をこの値に設定"}
+                          onSubmit={(value) => handleSetPlayerTime(player, seat, value)}
+                        />
+                      </td>
+                      <td className="py-2">
+                        <select
+                          defaultValue=""
+                          disabled={isPending}
+                          onChange={(e) => {
+                            handleMove(player.id, e.target.value);
+                            e.target.value = "";
+                          }}
+                          className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="" disabled>
+                            席を選択
+                          </option>
+                          {emptySeats.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {tableLabelById.get(s.table_id) ?? "?"} - {s.seat_number}番
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2">
+                        {seat && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleVacate(seat)}
+                            className="rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            退席させる
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  </Fragment>
                 );
               })}
             </tbody>

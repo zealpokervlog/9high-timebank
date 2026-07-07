@@ -1,0 +1,8 @@
+{
+  "name": "9high TIMEBANK",
+  "short_name": "9high TIMEBANK",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "start_url": "/"
+}
