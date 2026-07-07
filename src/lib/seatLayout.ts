@@ -51,12 +51,14 @@ export function computeSeatPositions(
 
   const usableArcDegrees = 360 - gapDegrees;
   const stepDegrees = usableArcDegrees / (maxSeats - 1);
-  // 6時(下端)から時計回りに gapDegrees/2 進んだ地点が seat 1
-  const startDegrees = 180 + gapDegrees / 2;
+  // dealerAtTop=false: 6時（下端）の右側から時計回りにseat1配置
+  // dealerAtTop=true:  12時（上端）の右側から反時計回りにseat1配置（ディーラーの左がseat1になる）
+  const startDegrees = dealerAtTop ? 180 - gapDegrees / 2 : 180 + gapDegrees / 2;
+  const stepSign = dealerAtTop ? -1 : 1;
 
   const positions: SeatPosition[] = [];
   for (let i = 0; i < maxSeats; i++) {
-    const thetaDeg = startDegrees + stepDegrees * i;
+    const thetaDeg = startDegrees + stepSign * stepDegrees * i;
     const thetaRad = (thetaDeg * Math.PI) / 180;
     const xPercent = centerXPercent + radiusXPercent * Math.sin(thetaRad);
     const yPercent = dealerAtTop
