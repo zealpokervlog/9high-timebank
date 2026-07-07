@@ -13,6 +13,8 @@ export interface SeatLayoutOptions {
   radiusYPercent?: number;
   centerXPercent?: number;
   centerYPercent?: number;
+  /** trueのとき、ディーラー位置を上（12時方向）に配置する（観戦ディスプレイ用）。falseのとき下（デフォルト）。 */
+  dealerAtTop?: boolean;
 }
 
 const DEFAULT_OPTIONS: Required<SeatLayoutOptions> = {
@@ -36,7 +38,7 @@ export function computeSeatPositions(
   maxSeats: number,
   options: SeatLayoutOptions = {}
 ): SeatPosition[] {
-  const { gapDegrees, radiusXPercent, radiusYPercent, centerXPercent, centerYPercent } = {
+  const { gapDegrees, radiusXPercent, radiusYPercent, centerXPercent, centerYPercent, dealerAtTop } = {
     ...DEFAULT_OPTIONS,
     ...options,
   };
@@ -56,7 +58,9 @@ export function computeSeatPositions(
     const thetaDeg = startDegrees + stepDegrees * i;
     const thetaRad = (thetaDeg * Math.PI) / 180;
     const xPercent = centerXPercent + radiusXPercent * Math.sin(thetaRad);
-    const yPercent = centerYPercent - radiusYPercent * Math.cos(thetaRad);
+    const yPercent = dealerAtTop
+      ? centerYPercent + radiusYPercent * Math.cos(thetaRad)
+      : centerYPercent - radiusYPercent * Math.cos(thetaRad);
     positions.push({ seatNumber: i + 1, xPercent, yPercent });
   }
   return positions;
