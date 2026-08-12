@@ -22,13 +22,9 @@ export function ShotClockDisplayScreen({ tableId, tableLabel, event, initialTabl
   const display = computeShotClockDisplay(table, event, now);
 
   const bgColor =
-    display.phase === "shot"
-      ? "bg-sky-700"
-      : display.phase === "timebank"
-        ? "bg-amber-600"
-        : display.phase === "stopped"
-          ? "bg-emerald-700"
-          : "bg-zinc-950";
+    display.phase === "running" ? "bg-sky-700"
+    : display.phase === "stopped" ? "bg-emerald-700"
+    : "bg-zinc-950";
 
   return (
     <div
@@ -40,13 +36,9 @@ export function ShotClockDisplayScreen({ tableId, tableLabel, event, initialTabl
       </p>
 
       {/* フェーズラベル */}
-      {display.phase !== "idle" && (
+      {display.phase === "running" && (
         <p className="absolute right-4 top-4 rounded bg-black/30 px-3 py-1 text-base font-semibold text-white/80">
-          {display.phase === "shot"
-            ? "SHOT CLOCK"
-            : display.phase === "timebank"
-              ? `TIMEBANK  チップ ${display.chipsUsed}枚`
-              : "STOPPED"}
+          SHOT CLOCK
         </p>
       )}
 
@@ -55,40 +47,24 @@ export function ShotClockDisplayScreen({ tableId, tableLabel, event, initialTabl
         <p className="text-4xl font-bold text-zinc-600">WAITING</p>
       )}
 
-      {display.phase === "shot" && (
+      {display.phase === "running" && (
         <div className="flex flex-col items-center gap-4">
-          <p className="text-3xl font-semibold text-white/70">シート {display.activeSeat}</p>
           <p
-            className="font-bold tabular-nums text-white leading-none"
+            className="font-bold tabular-nums leading-none text-white"
             style={{ fontSize: "clamp(120px, 30vw, 300px)" }}
           >
-            {formatSeconds(display.shotRemaining)}
+            {formatSeconds(display.remaining)}
           </p>
-        </div>
-      )}
-
-      {display.phase === "timebank" && (
-        <div className="flex flex-col items-center gap-4">
-          <p className="text-3xl font-semibold text-white/70">
-            シート {display.activeSeat} — タイムバンク
-          </p>
-          <div className="flex items-center gap-4">
-            <span className="rounded-full bg-white/25 px-6 py-2 text-4xl font-bold text-white">
-              チップ {display.chipsUsed}枚
+          {display.chipsUsed > 0 && (
+            <span className="rounded-full bg-white/25 px-6 py-2 text-3xl font-bold text-white">
+              +{display.chipsUsed}枚追加
             </span>
-          </div>
-          <p
-            className="font-bold tabular-nums text-white leading-none"
-            style={{ fontSize: "clamp(100px, 26vw, 260px)" }}
-          >
-            {formatSeconds(display.chipRemaining)}
-          </p>
+          )}
         </div>
       )}
 
       {display.phase === "stopped" && (
         <div className="flex flex-col items-center gap-4">
-          <p className="text-3xl font-semibold text-white/70">シート {display.activeSeat}</p>
           {display.chipsUsed > 0 ? (
             <p
               className="font-bold text-white"

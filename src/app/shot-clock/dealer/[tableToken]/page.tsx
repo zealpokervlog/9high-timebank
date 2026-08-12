@@ -31,7 +31,6 @@ export default async function ShotClockDealerPage({
     <ShotClockDealerScreen
       tableId={table.id}
       tableLabel={table.label}
-      seatCount={table.seat_count}
       event={event}
       initialTable={table}
     />

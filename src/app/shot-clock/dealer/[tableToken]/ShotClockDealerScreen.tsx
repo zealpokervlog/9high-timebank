@@ -11,7 +11,6 @@ import type { EventRow, TableRow } from "@/types/db";
 interface Props {
   tableId: string;
   tableLabel: string;
-  seatCount: number;
   event: EventRow;
   initialTable: TableRow;
 }
@@ -29,7 +28,7 @@ async function postJson(path: string, body: Record<string, unknown>) {
   return res.json();
 }
 
-export function ShotClockDealerScreen({ tableId, tableLabel, seatCount, event, initialTable }: Props) {
+export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable }: Props) {
   const table = useRealtimeShotClock(tableId, initialTable);
   const rawNow = useNowTick();
   const clockOffsetMs = useServerClockOffset();
@@ -37,193 +36,142 @@ export function ShotClockDealerScreen({ tableId, tableLabel, seatCount, event, i
 
   const display = computeShotClockDisplay(table, event, now);
 
-  const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // リアルタイム更新でフェーズが変わったら pending を解除
   useEffect(() => {
     setIsPending(false);
-  }, [table.sc_seat, table.sc_started_at, table.sc_chips_used]);
+  }, [table.sc_started_at, table.sc_chips_used]);
 
-  const handleStart = useCallback(async () => {
-    const seat = selectedSeat ?? display.activeSeat;
-    if (!seat || isPending) return;
-    setError(null);
-    setIsPending(true);
-    try {
-      await postJson("/api/shot-clock/start", { tableId, seatNumber: seat });
-      setTimeout(() => setIsPending(false), 4000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "スタートに失敗しました");
-      setIsPending(false);
-    }
-  }, [tableId, selectedSeat, display.activeSeat, isPending]);
-
-  const handleStop = useCallback(async () => {
+  // 右タップ: スタート → ストップ → リセット のサイクル
+  const handleRightTap = useCallback(async () => {
     if (isPending) return;
     setError(null);
     setIsPending(true);
     try {
-      await postJson("/api/shot-clock/stop", { tableId });
+      if (display.phase === "idle") {
+        await postJson("/api/shot-clock/start", { tableId });
+      } else if (display.phase === "running") {
+        await postJson("/api/shot-clock/stop", { tableId });
+      } else {
+        await postJson("/api/shot-clock/reset", { tableId });
+      }
       setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ストップに失敗しました");
+      setError(err instanceof Error ? err.message : "エラーが発生しました");
       setIsPending(false);
     }
-  }, [tableId, isPending]);
+  }, [display.phase, isPending, tableId]);
 
-  const handleReset = useCallback(async () => {
-    if (isPending) return;
+  // 左タップ: 時間追加（running 時のみ）
+  const handleLeftTap = useCallback(async () => {
+    if (isPending || display.phase !== "running") return;
     setError(null);
     setIsPending(true);
     try {
-      await postJson("/api/shot-clock/reset", { tableId });
-      setSelectedSeat(null);
+      await postJson("/api/shot-clock/extend", { tableId });
       setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "リセットに失敗しました");
+      setError(err instanceof Error ? err.message : "エラーが発生しました");
       setIsPending(false);
     }
-  }, [tableId, isPending]);
+  }, [display.phase, isPending, tableId]);
 
-  const phaseColors: Record<string, string> = {
-    idle: "bg-zinc-900",
-    shot: "bg-sky-700",
-    timebank: "bg-amber-600",
-    stopped: "bg-emerald-700",
-  };
-
-  const isRunning = display.phase === "shot" || display.phase === "timebank";
+  const bgColor =
+    display.phase === "running" ? "bg-sky-700"
+    : display.phase === "stopped" ? "bg-emerald-700"
+    : "bg-zinc-900";
 
   return (
-    <div className={`relative flex h-screen w-full flex-col items-center justify-between overflow-hidden transition-colors duration-300 ${phaseColors[display.phase]}`}>
+    <div className={`relative flex h-screen w-full overflow-hidden transition-colors duration-300 ${bgColor}`}>
       <FullscreenButton />
 
       {/* ヘッダー */}
-      <div className="flex w-full items-center justify-between px-4 pt-4">
+      <div className="absolute left-0 right-0 top-0 z-10 flex items-center justify-between px-4 pt-4">
         <h1 className="rounded bg-black/30 px-3 py-1 text-lg font-bold text-white">{tableLabel}</h1>
-        <span className="rounded bg-black/30 px-3 py-1 text-sm font-semibold text-white">
-          SHOT CLOCK
-        </span>
+        <span className="rounded bg-black/30 px-3 py-1 text-sm font-semibold text-white">SHOT CLOCK</span>
       </div>
 
       {error && (
-        <p className="mx-4 rounded bg-red-900/80 px-4 py-2 text-sm text-red-100">{error}</p>
-      )}
-
-      {/* メイン表示エリア */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4">
-        {display.phase === "idle" && (
-          <p className="text-2xl font-bold text-zinc-400">席を選んでスタート</p>
-        )}
-
-        {display.phase === "shot" && (
-          <>
-            <p className="text-xl font-semibold text-white/80">
-              シート {display.activeSeat}
-            </p>
-            <p
-              className="font-bold tabular-nums text-white"
-              style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
-            >
-              {formatSeconds(display.shotRemaining)}
-            </p>
-          </>
-        )}
-
-        {display.phase === "timebank" && (
-          <>
-            <p className="text-xl font-semibold text-white/80">
-              シート {display.activeSeat} — タイムバンク
-            </p>
-            <div className="flex items-center gap-3">
-              <span className="rounded-full bg-white/20 px-4 py-1 text-2xl font-bold text-white">
-                チップ {display.chipsUsed}枚
-              </span>
-            </div>
-            <p
-              className="font-bold tabular-nums text-white"
-              style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
-            >
-              {formatSeconds(display.chipRemaining)}
-            </p>
-          </>
-        )}
-
-        {display.phase === "stopped" && (
-          <>
-            <p className="text-xl font-semibold text-white/80">
-              シート {display.activeSeat} — 終了
-            </p>
-            {display.chipsUsed > 0 ? (
-              <p
-                className="font-bold text-white"
-                style={{ fontSize: "clamp(48px, 14vw, 100px)" }}
-              >
-                チップ {display.chipsUsed}枚使用
-              </p>
-            ) : (
-              <p className="text-3xl font-bold text-white">チップ不使用</p>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* 席選択 */}
-      {(display.phase === "idle" || display.phase === "stopped") && (
-        <div className="w-full px-4 pb-2">
-          <p className="mb-1.5 text-center text-sm text-white/60">シートを選択</p>
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${seatCount}, 1fr)` }}>
-            {Array.from({ length: seatCount }, (_, i) => i + 1).map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setSelectedSeat(n)}
-                className={`min-h-[44px] rounded-lg font-bold text-lg transition-colors ${
-                  selectedSeat === n
-                    ? "bg-white text-zinc-900"
-                    : "bg-white/20 text-white hover:bg-white/35"
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
+        <div className="absolute left-0 right-0 top-16 z-10 px-4">
+          <p className="rounded bg-red-900/80 px-4 py-2 text-sm text-red-100">{error}</p>
         </div>
       )}
 
-      {/* 操作ボタン */}
-      <div className="flex w-full gap-3 px-4 pb-6">
-        {(display.phase === "idle" || display.phase === "stopped") && (
-          <button
-            type="button"
-            disabled={isPending || (!selectedSeat && display.phase === "idle")}
-            onClick={handleStart}
-            className="flex-1 min-h-[56px] rounded-xl bg-white font-bold text-zinc-900 text-lg hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {isPending ? "..." : "START"}
-          </button>
+      {/* 左タップゾーン（時間追加） */}
+      <div
+        className="flex flex-1 touch-manipulation cursor-pointer select-none flex-col items-center justify-center"
+        onClick={handleLeftTap}
+      >
+        {display.phase === "running" && (
+          <div className="flex flex-col items-center gap-1 opacity-50">
+            <span className="text-6xl font-bold text-white">+</span>
+            <span className="text-sm text-white">{event.chip_seconds}秒追加</span>
+          </div>
         )}
-        {isRunning && (
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={handleStop}
-            className="flex-1 min-h-[56px] rounded-xl bg-white font-bold text-zinc-900 text-lg hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {isPending ? "..." : "STOP"}
-          </button>
+      </div>
+
+      {/* 中央オーバーレイ（タップを透過） */}
+      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center">
+        {display.phase === "idle" && (
+          <p className="text-xl font-bold text-zinc-500">右をタップでスタート</p>
         )}
-        {(isRunning || display.phase === "stopped") && (
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={handleReset}
-            className="min-h-[56px] rounded-xl border-2 border-white/40 px-6 font-bold text-white text-lg hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            RESET
-          </button>
+
+        {display.phase === "running" && (
+          <div className="flex flex-col items-center">
+            <p
+              className="font-bold tabular-nums leading-none text-white"
+              style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
+            >
+              {formatSeconds(display.remaining)}
+            </p>
+            {display.chipsUsed > 0 && (
+              <p className="mt-2 text-2xl font-semibold text-white/70">
+                +{display.chipsUsed}枚追加
+              </p>
+            )}
+          </div>
+        )}
+
+        {display.phase === "stopped" && (
+          <div className="flex flex-col items-center gap-3">
+            {display.chipsUsed > 0 ? (
+              <p
+                className="font-bold text-white"
+                style={{ fontSize: "clamp(48px, 14vw, 120px)" }}
+              >
+                チップ {display.chipsUsed}枚
+              </p>
+            ) : (
+              <p className="text-4xl font-bold text-white">チップ不使用</p>
+            )}
+            <p className="text-base text-white/50">右をタップでリセット</p>
+          </div>
+        )}
+      </div>
+
+      {/* 右タップゾーン（スタート / ストップ / リセット） */}
+      <div
+        className="flex flex-1 touch-manipulation cursor-pointer select-none flex-col items-center justify-center"
+        onClick={handleRightTap}
+      >
+        {display.phase === "idle" && (
+          <div className="flex flex-col items-center gap-1 opacity-50">
+            <span className="text-6xl text-white">▶</span>
+            <span className="text-sm text-white">START</span>
+          </div>
+        )}
+        {display.phase === "running" && (
+          <div className="flex flex-col items-center gap-1 opacity-50">
+            <span className="text-6xl text-white">⏹</span>
+            <span className="text-sm text-white">STOP</span>
+          </div>
+        )}
+        {display.phase === "stopped" && (
+          <div className="flex flex-col items-center gap-1 opacity-50">
+            <span className="text-5xl text-white">↺</span>
+            <span className="text-sm text-white">RESET</span>
+          </div>
         )}
       </div>
     </div>
