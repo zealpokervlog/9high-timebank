@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { PokerTableLayout } from "@/components/dealer/PokerTableLayout";
 import { SeatCard } from "@/components/dealer/SeatCard";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
@@ -53,7 +53,8 @@ export function DealerScreen({
   const clockOffsetMs = useServerClockOffset();
   const now = rawNow + clockOffsetMs;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [pendingSeats, setPendingSeats] = useState<Set<number>>(new Set());
+  // value = 操作後に期待する is_active_seat の値
+  const [pendingSeats, setPendingSeats] = useState<Map<number, boolean>>(new Map());
 
   const playerNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -67,13 +68,32 @@ export function DealerScreen({
     return map;
   }, [seats]);
 
+  // リアルタイム更新でシートが意図した状態になったらpendingを即解除する。
+  // APIのHTTP応答よりWebSocketが先に届くモバイル環境での「止まらない」バグ対策。
+  useEffect(() => {
+    setPendingSeats(prev => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Map(prev);
+      for (const [seatNum, intendedActive] of prev) {
+        const seat = seatsByNumber.get(seatNum);
+        if (seat && seat.is_active_seat === intendedActive) {
+          next.delete(seatNum);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [seatsByNumber]);
+
   const handleToggleSeat = useCallback(
     async (seatNumber: number) => {
       if (pendingSeats.has(seatNumber)) return;
       const seat = seatsByNumber.get(seatNumber);
       if (!seat?.player_id) return;
 
-      setPendingSeats(prev => new Set(prev).add(seatNumber));
+      const intendedActive = !seat.is_active_seat;
+      setPendingSeats(prev => new Map(prev).set(seatNumber, intendedActive));
       setErrorMessage(null);
 
       try {
@@ -82,11 +102,20 @@ export function DealerScreen({
         } else {
           await postTimerAction("/api/timer/start", { tableId, seatNumber });
         }
+        // 成功後はuseEffectがリアルタイム確認でpendingを解除する。
+        // リアルタイムが届かない場合のフォールバック（4秒後に強制解除）。
+        setTimeout(() => {
+          setPendingSeats(prev => {
+            if (!prev.has(seatNumber)) return prev;
+            const next = new Map(prev);
+            next.delete(seatNumber);
+            return next;
+          });
+        }, 4000);
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : "操作に失敗しました");
-      } finally {
         setPendingSeats(prev => {
-          const next = new Set(prev);
+          const next = new Map(prev);
           next.delete(seatNumber);
           return next;
         });
