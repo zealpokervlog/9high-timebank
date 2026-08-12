@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { isAdminSessionValid } from "@/lib/adminSession";
 import { getSupabaseServiceClient } from "@/lib/supabase/server";
+import { randomBytes } from "node:crypto";
+
+function makeToken() {
+  return randomBytes(12).toString("hex");
+}
 
 export async function POST(request: Request) {
   if (!(await isAdminSessionValid())) {
@@ -31,7 +36,7 @@ export async function POST(request: Request) {
 
   const { data: table, error: tableError } = await supabase
     .from("tables")
-    .insert({ event_id: eventId, label, seat_count: resolvedSeatCount })
+    .insert({ event_id: eventId, label, seat_count: resolvedSeatCount, display_access_token: makeToken() })
     .select()
     .single();
 

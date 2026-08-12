@@ -11,6 +11,10 @@ export type EventRow = {
   depleted_turn_seconds: number;
   display_access_token: string;
   created_at: string;
+  // ショットクロック設定
+  shot_clock_enabled: boolean;
+  shot_clock_seconds: number;
+  chip_seconds: number;
 };
 
 export type TableRow = {
@@ -20,6 +24,12 @@ export type TableRow = {
   seat_count: number;
   dealer_access_token: string;
   created_at: string;
+  // ショットクロック観戦画面トークン（ショットクロックモードのみ使用）
+  display_access_token: string | null;
+  // ショットクロックリアルタイム状態
+  sc_seat: number | null;
+  sc_started_at: string | null;
+  sc_chips_used: number | null;
 };
 
 export type PlayerRow = {

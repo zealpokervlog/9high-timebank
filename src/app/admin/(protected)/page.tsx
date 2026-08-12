@@ -3,11 +3,19 @@ import { getSupabaseServiceClient } from "@/lib/supabase/server";
 import { CreateEventForm } from "@/components/admin/CreateEventForm";
 import { LogoutButton } from "@/components/admin/LogoutButton";
 
-export default async function AdminHomePage() {
+export default async function AdminHomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const { tab } = await searchParams;
+  const isShotClock = tab === "shot-clock";
+
   const supabase = getSupabaseServiceClient();
   const { data: events } = await supabase
     .from("events")
     .select("*")
+    .eq("shot_clock_enabled", isShotClock)
     .order("created_at", { ascending: false });
 
   return (
@@ -18,23 +26,80 @@ export default async function AdminHomePage() {
           <LogoutButton />
         </div>
 
-        <CreateEventForm />
-
-        <div className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">イベント一覧</h2>
-          {(events ?? []).length === 0 && <p className="text-zinc-500">まだイベントがありません。</p>}
-          {(events ?? []).map((event) => (
-            <Link
-              key={event.id}
-              href={`/admin/events/${event.id}`}
-              className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-emerald-600"
-            >
-              <span className="font-medium">{event.name}</span>
-              <span className="text-sm text-zinc-500">{event.status}</span>
-            </Link>
-          ))}
+        {/* タブ切り替え */}
+        <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1">
+          <Link
+            href="/admin"
+            className={`flex-1 rounded-md py-2 text-center text-sm font-semibold transition-colors ${
+              !isShotClock
+                ? "bg-emerald-600 text-white"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            タイムバンク
+          </Link>
+          <Link
+            href="/admin?tab=shot-clock"
+            className={`flex-1 rounded-md py-2 text-center text-sm font-semibold transition-colors ${
+              isShotClock
+                ? "bg-sky-600 text-white"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            ショットクロック
+          </Link>
         </div>
+
+        {isShotClock ? (
+          <>
+            <CreateShotClockSessionForm />
+            <div className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">セッション一覧</h2>
+              {(events ?? []).length === 0 && <p className="text-zinc-500">まだセッションがありません。</p>}
+              {(events ?? []).map((session) => (
+                <Link
+                  key={session.id}
+                  href={`/admin/shot-clock/${session.id}`}
+                  className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-sky-600"
+                >
+                  <span className="font-medium">{session.name}</span>
+                  <span className="text-sm text-zinc-500">{session.shot_clock_seconds}秒 / チップ{session.chip_seconds}秒</span>
+                </Link>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <CreateEventForm />
+            <div className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">イベント一覧</h2>
+              {(events ?? []).length === 0 && <p className="text-zinc-500">まだイベントがありません。</p>}
+              {(events ?? []).map((event) => (
+                <Link
+                  key={event.id}
+                  href={`/admin/events/${event.id}`}
+                  className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-emerald-600"
+                >
+                  <span className="font-medium">{event.name}</span>
+                  <span className="text-sm text-zinc-500">{event.status}</span>
+                </Link>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
 }
+
+function CreateShotClockSessionForm() {
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
+      <p className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">新しいセッション</p>
+      <CreateShotClockSessionFormClient />
+    </div>
+  );
+}
+
+// クライアント側フォームを別ファイルで定義するためのラッパー
+import { CreateShotClockSessionFormClient } from "@/components/admin/CreateShotClockSessionForm";
