@@ -28,9 +28,9 @@ async function postJson(path: string, body: Record<string, unknown>) {
   return res.json();
 }
 
-// ショットクロック用の秒数フォーマット（floor で 31 秒バグを防ぐ）
+// ショットクロック用の秒数フォーマット（round で 29秒/31秒バグを防ぐ）
 function fmt(s: number): string {
-  return formatSeconds(Math.floor(s));
+  return formatSeconds(Math.round(s));
 }
 
 export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable }: Props) {
