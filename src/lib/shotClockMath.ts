@@ -5,9 +5,7 @@ export type ShotClockPhase = "idle" | "running" | "stopped";
 
 export interface ShotClockDisplay {
   phase: ShotClockPhase;
-  /** カウントダウン残り秒数（running 時） */
   remaining: number;
-  /** 追加した時間の回数（running 中: 追加済み枚数 / stopped: 確定枚数） */
   chipsUsed: number;
 }
 
@@ -20,7 +18,8 @@ export function computeShotClockDisplay(
   const { shot_clock_seconds } = event;
 
   if (sc_started_at !== null) {
-    const elapsedSec = Math.max(0, (nowMs - new Date(sc_started_at).getTime()) / 1000);
+    // elapsed は負になり得る（延長で sc_started_at が未来にずれた場合）→ clamp しない
+    const elapsedSec = (nowMs - new Date(sc_started_at).getTime()) / 1000;
     const remaining = Math.max(0, shot_clock_seconds - elapsedSec);
     return { phase: "running", remaining, chipsUsed: sc_chips_used ?? 0 };
   }

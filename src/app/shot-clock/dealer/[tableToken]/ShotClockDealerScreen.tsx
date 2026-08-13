@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRealtimeShotClock } from "@/hooks/useRealtimeShotClock";
 import { useNowTick } from "@/hooks/useNowTick";
 import { useServerClockOffset } from "@/hooks/useServerClockOffset";
@@ -37,22 +37,38 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
   const display = computeShotClockDisplay(table, event, now);
 
   const [isPending, setIsPending] = useState(false);
+  const [localChips, setLocalChips] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const autoExtendRef = useRef<string | null>(null);
 
+  // Realtime 確定でローカル状態をリセット
   useEffect(() => {
     setIsPending(false);
+    setLocalChips(null);
   }, [table.sc_started_at, table.sc_chips_used]);
 
-  // 右タップ: スタート → ストップ → リセット のサイクル
-  const handleRightTap = useCallback(async () => {
+  // 残り 0 で自動延長
+  useEffect(() => {
+    if (display.phase !== "running" || display.remaining > 0) return;
+    if (autoExtendRef.current === table.sc_started_at) return;
+    autoExtendRef.current = table.sc_started_at;
+    setLocalChips((table.sc_chips_used ?? 0) + 1);
+    postJson("/api/shot-clock/extend", { tableId }).catch((err) => {
+      setError(err instanceof Error ? err.message : "自動延長に失敗しました");
+      setLocalChips(null);
+    });
+  }, [display.phase, display.remaining, table.sc_started_at, table.sc_chips_used, tableId]);
+
+  const displayChips = localChips ?? display.chipsUsed;
+
+  // 右ゾーン: START（idle）/ RESET（それ以外）
+  const handleRight = useCallback(async () => {
     if (isPending) return;
     setError(null);
     setIsPending(true);
     try {
       if (display.phase === "idle") {
         await postJson("/api/shot-clock/start", { tableId });
-      } else if (display.phase === "running") {
-        await postJson("/api/shot-clock/stop", { tableId });
       } else {
         await postJson("/api/shot-clock/reset", { tableId });
       }
@@ -63,13 +79,13 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     }
   }, [display.phase, isPending, tableId]);
 
-  // 左タップ: 時間追加（running 時のみ）
-  const handleLeftTap = useCallback(async () => {
+  // 左上ゾーン: STOP（running 時のみ）
+  const handleStop = useCallback(async () => {
     if (isPending || display.phase !== "running") return;
     setError(null);
     setIsPending(true);
     try {
-      await postJson("/api/shot-clock/extend", { tableId });
+      await postJson("/api/shot-clock/stop", { tableId });
       setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
@@ -77,13 +93,24 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     }
   }, [display.phase, isPending, tableId]);
 
-  const bgColor =
-    display.phase === "running" ? "bg-sky-700"
-    : display.phase === "stopped" ? "bg-emerald-700"
-    : "bg-zinc-900";
+  // 左下ゾーン: 時間追加（running 時のみ）
+  const handleExtend = useCallback(async () => {
+    if (isPending || display.phase !== "running") return;
+    setError(null);
+    setLocalChips((table.sc_chips_used ?? 0) + 1);
+    setIsPending(true);
+    try {
+      await postJson("/api/shot-clock/extend", { tableId });
+      setTimeout(() => setIsPending(false), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setLocalChips(null);
+      setIsPending(false);
+    }
+  }, [display.phase, isPending, tableId, table.sc_chips_used]);
 
   return (
-    <div className={`relative flex h-screen w-full overflow-hidden transition-colors duration-300 ${bgColor}`}>
+    <div className="relative flex h-screen w-full overflow-hidden bg-sky-700">
       <FullscreenButton />
 
       {/* ヘッダー */}
@@ -98,23 +125,63 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
         </div>
       )}
 
-      {/* 左タップゾーン（時間追加） */}
+      {/* 左列（上: STOP / 下: 時間追加） */}
+      <div className="flex flex-1 flex-col">
+        {/* 左上: STOP */}
+        <div
+          className="flex flex-1 touch-manipulation cursor-pointer select-none items-center justify-start pl-8"
+          onClick={handleStop}
+        >
+          {display.phase === "running" && (
+            <div className="flex flex-col items-center gap-1 opacity-40">
+              <span className="text-5xl text-white">⏹</span>
+              <span className="text-xs text-white">STOP</span>
+            </div>
+          )}
+        </div>
+
+        {/* 左下: 時間追加 */}
+        <div
+          className="flex flex-1 touch-manipulation cursor-pointer select-none items-center justify-start pl-8"
+          onClick={handleExtend}
+        >
+          {display.phase === "running" && (
+            <div className="flex flex-col items-center gap-1 opacity-40">
+              <span className="text-5xl font-bold text-white">+</span>
+              <span className="text-xs text-white">{event.chip_seconds}秒</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 右列: START / RESET */}
       <div
-        className="flex flex-1 touch-manipulation cursor-pointer select-none flex-col items-center justify-center"
-        onClick={handleLeftTap}
+        className="flex flex-1 touch-manipulation cursor-pointer select-none items-center justify-end pr-8"
+        onClick={handleRight}
       >
-        {display.phase === "running" && (
-          <div className="flex flex-col items-center gap-1 opacity-50">
-            <span className="text-6xl font-bold text-white">+</span>
-            <span className="text-sm text-white">{event.chip_seconds}秒追加</span>
+        {display.phase === "idle" && (
+          <div className="flex flex-col items-center gap-1 opacity-40">
+            <span className="text-5xl text-white">▶</span>
+            <span className="text-xs text-white">START</span>
+          </div>
+        )}
+        {(display.phase === "running" || display.phase === "stopped") && (
+          <div className="flex flex-col items-center gap-1 opacity-40">
+            <span className="text-5xl text-white">↺</span>
+            <span className="text-xs text-white">RESET</span>
           </div>
         )}
       </div>
 
-      {/* 中央オーバーレイ（タップを透過） */}
+      {/* 中央カウントダウン（pointer-events-none） */}
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center">
         {display.phase === "idle" && (
-          <p className="text-xl font-bold text-zinc-500">右をタップでスタート</p>
+          <p
+            className="font-bold tabular-nums leading-none text-white opacity-30"
+            style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
+          >
+            {formatSeconds(display.remaining)}
+          </p>
         )}
 
         {display.phase === "running" && (
@@ -125,52 +192,11 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
             >
               {formatSeconds(display.remaining)}
             </p>
-            {display.chipsUsed > 0 && (
-              <p className="mt-2 text-2xl font-semibold text-white/70">
-                +{display.chipsUsed}枚追加
+            {displayChips > 0 && (
+              <p className="mt-3 text-3xl font-bold text-white/80">
+                +{displayChips}枚
               </p>
             )}
-          </div>
-        )}
-
-        {display.phase === "stopped" && (
-          <div className="flex flex-col items-center gap-3">
-            {display.chipsUsed > 0 ? (
-              <p
-                className="font-bold text-white"
-                style={{ fontSize: "clamp(48px, 14vw, 120px)" }}
-              >
-                チップ {display.chipsUsed}枚
-              </p>
-            ) : (
-              <p className="text-4xl font-bold text-white">チップ不使用</p>
-            )}
-            <p className="text-base text-white/50">右をタップでリセット</p>
-          </div>
-        )}
-      </div>
-
-      {/* 右タップゾーン（スタート / ストップ / リセット） */}
-      <div
-        className="flex flex-1 touch-manipulation cursor-pointer select-none flex-col items-center justify-center"
-        onClick={handleRightTap}
-      >
-        {display.phase === "idle" && (
-          <div className="flex flex-col items-center gap-1 opacity-50">
-            <span className="text-6xl text-white">▶</span>
-            <span className="text-sm text-white">START</span>
-          </div>
-        )}
-        {display.phase === "running" && (
-          <div className="flex flex-col items-center gap-1 opacity-50">
-            <span className="text-6xl text-white">⏹</span>
-            <span className="text-sm text-white">STOP</span>
-          </div>
-        )}
-        {display.phase === "stopped" && (
-          <div className="flex flex-col items-center gap-1 opacity-50">
-            <span className="text-5xl text-white">↺</span>
-            <span className="text-sm text-white">RESET</span>
           </div>
         )}
       </div>
