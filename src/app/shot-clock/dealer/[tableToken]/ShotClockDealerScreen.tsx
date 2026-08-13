@@ -28,6 +28,11 @@ async function postJson(path: string, body: Record<string, unknown>) {
   return res.json();
 }
 
+// ショットクロック用の秒数フォーマット（floor で 31 秒バグを防ぐ）
+function fmt(s: number): string {
+  return formatSeconds(Math.floor(s));
+}
+
 export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable }: Props) {
   const table = useRealtimeShotClock(tableId, initialTable);
   const rawNow = useNowTick();
@@ -38,6 +43,7 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
 
   const [isPending, setIsPending] = useState(false);
   const [localChips, setLocalChips] = useState<number | null>(null);
+  const [stoppedAt, setStoppedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const autoExtendRef = useRef<string | null>(null);
 
@@ -46,6 +52,11 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     setIsPending(false);
     setLocalChips(null);
   }, [table.sc_started_at, table.sc_chips_used]);
+
+  // running 以外になったら stoppedAt をクリア（リセット後）
+  useEffect(() => {
+    if (display.phase !== "stopped") setStoppedAt(null);
+  }, [display.phase]);
 
   // 残り 0 で自動延長
   useEffect(() => {
@@ -61,37 +72,36 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
 
   const displayChips = localChips ?? display.chipsUsed;
 
-  // 右ゾーン: START（idle）/ RESET（それ以外）
+  // 右ゾーン: START（idle）/ RESET+即スタート（それ以外）
   const handleRight = useCallback(async () => {
     if (isPending) return;
     setError(null);
     setIsPending(true);
     try {
-      if (display.phase === "idle") {
-        await postJson("/api/shot-clock/start", { tableId });
-      } else {
-        await postJson("/api/shot-clock/reset", { tableId });
-      }
+      // start API はリセット+スタートを兼ねる（sc_chips_used=0, sc_started_at=now）
+      await postJson("/api/shot-clock/start", { tableId });
       setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
       setIsPending(false);
     }
-  }, [display.phase, isPending, tableId]);
+  }, [isPending, tableId]);
 
-  // 左上ゾーン: STOP（running 時のみ）
+  // 左上ゾーン: STOP（running 時のみ）—— タップ時点の残り秒数を保存
   const handleStop = useCallback(async () => {
     if (isPending || display.phase !== "running") return;
     setError(null);
+    setStoppedAt(display.remaining); // タップ瞬間の残り秒数を凍結
     setIsPending(true);
     try {
       await postJson("/api/shot-clock/stop", { tableId });
       setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setStoppedAt(null);
       setIsPending(false);
     }
-  }, [display.phase, isPending, tableId]);
+  }, [display.phase, display.remaining, isPending, tableId]);
 
   // 左下ゾーン: 時間追加（running 時のみ）
   const handleExtend = useCallback(async () => {
@@ -140,6 +150,9 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
           )}
         </div>
 
+        {/* 左上下の境界点線 */}
+        <div className="mx-6 border-t border-dashed border-white/20" />
+
         {/* 左下: 時間追加 */}
         <div
           className="flex flex-1 touch-manipulation cursor-pointer select-none items-center justify-start pl-8"
@@ -153,6 +166,9 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
           )}
         </div>
       </div>
+
+      {/* 左右の境界点線 */}
+      <div className="my-6 border-l border-dashed border-white/20" />
 
       {/* 右列: START / RESET */}
       <div
@@ -180,7 +196,7 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
             className="font-bold tabular-nums leading-none text-white opacity-30"
             style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
           >
-            {formatSeconds(display.remaining)}
+            {fmt(display.remaining)}
           </p>
         )}
 
@@ -190,11 +206,28 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
               className="font-bold tabular-nums leading-none text-white"
               style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
             >
-              {formatSeconds(display.remaining)}
+              {fmt(display.remaining)}
             </p>
             {displayChips > 0 && (
               <p className="mt-3 text-3xl font-bold text-white/80">
                 +{displayChips}枚
+              </p>
+            )}
+          </div>
+        )}
+
+        {display.phase === "stopped" && (
+          <div className="flex flex-col items-center gap-3">
+            {/* stoppedAt: タップ時点の秒数を凍結表示 */}
+            <p
+              className="font-bold tabular-nums leading-none text-white/60"
+              style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
+            >
+              {fmt(stoppedAt ?? 0)}
+            </p>
+            {display.chipsUsed > 0 && (
+              <p className="text-3xl font-bold text-white/50">
+                +{display.chipsUsed}枚
               </p>
             )}
           </div>
