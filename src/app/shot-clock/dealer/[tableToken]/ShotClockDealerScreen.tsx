@@ -103,6 +103,20 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     }
   }, [display.phase, display.remaining, isPending, tableId]);
 
+  // 左上ゾーン: RESUME（stopped かつ stoppedAt がある時）
+  const handleResume = useCallback(async () => {
+    if (isPending || display.phase !== "stopped" || stoppedAt === null) return;
+    setError(null);
+    setIsPending(true);
+    try {
+      await postJson("/api/shot-clock/resume", { tableId, remainingSeconds: stoppedAt });
+      setTimeout(() => setIsPending(false), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setIsPending(false);
+    }
+  }, [display.phase, isPending, tableId, stoppedAt]);
+
   // 左下ゾーン: 時間追加（running 時のみ）
   const handleExtend = useCallback(async () => {
     if (isPending || display.phase !== "running") return;
@@ -137,15 +151,21 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
 
       {/* 左列（上: STOP / 下: 時間追加） */}
       <div className="flex flex-1 flex-col">
-        {/* 左上: STOP */}
+        {/* 左上: STOP（running）/ RESUME（stopped） */}
         <div
           className="flex flex-1 touch-manipulation cursor-pointer select-none items-center justify-start pl-8"
-          onClick={handleStop}
+          onClick={display.phase === "running" ? handleStop : handleResume}
         >
           {display.phase === "running" && (
             <div className="flex flex-col items-center gap-1 opacity-40">
               <span className="text-5xl text-white">⏹</span>
               <span className="text-xs text-white">STOP</span>
+            </div>
+          )}
+          {display.phase === "stopped" && stoppedAt !== null && (
+            <div className="flex flex-col items-center gap-1 opacity-40">
+              <span className="text-5xl text-white">▶</span>
+              <span className="text-xs text-white">RESUME</span>
             </div>
           )}
         </div>
