@@ -47,6 +47,9 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const autoExtendRef = useRef<string | null>(null);
+  // clockOffsetMs を常に最新値として callbacks から参照するための ref
+  const clockOffsetRef = useRef(clockOffsetMs);
+  clockOffsetRef.current = clockOffsetMs;
 
   // Realtime 確定でローカルオーバーライドをリセット
   useEffect(() => {
@@ -94,8 +97,8 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     setError(null);
     setIsPending(true);
     setStoppedAt(null);
-    // 楽観的: 即座にカウントダウン開始
-    setLocalSc({ sc_started_at: new Date().toISOString(), sc_chips_used: 0 });
+    // 楽観的: 即座にカウントダウン開始（clockOffset を足してサーバー時刻相当にする）
+    setLocalSc({ sc_started_at: new Date(Date.now() + clockOffsetRef.current).toISOString(), sc_chips_used: 0 });
     try {
       await postJson("/api/shot-clock/start", { tableId });
     } catch (err) {
@@ -131,7 +134,7 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
     if (isPending || display.phase !== "stopped" || stoppedAt === null) return;
     setError(null);
     const elapsed = Math.max(0, event.shot_clock_seconds - stoppedAt);
-    const newStartedAt = new Date(Date.now() - elapsed * 1000).toISOString();
+    const newStartedAt = new Date(Date.now() + clockOffsetRef.current - elapsed * 1000).toISOString();
     // 楽観的: 即座に再開
     setLocalSc({ sc_started_at: newStartedAt, sc_chips_used: displayTable.sc_chips_used });
     setIsPending(true);
