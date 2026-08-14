@@ -28,7 +28,6 @@ async function postJson(path: string, body: Record<string, unknown>) {
   return res.json();
 }
 
-// ショットクロック用の秒数フォーマット（round で 29秒/31秒バグを防ぐ）
 function fmt(s: number): string {
   return formatSeconds(Math.round(s));
 }
@@ -39,99 +38,133 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
   const clockOffsetMs = useServerClockOffset();
   const now = rawNow + clockOffsetMs;
 
-  const display = computeShotClockDisplay(table, event, now);
-
-  const [isPending, setIsPending] = useState(false);
-  const [localChips, setLocalChips] = useState<number | null>(null);
+  // --- 楽観的更新 ---
+  // タップ瞬間に sc_started_at / sc_chips_used をローカル上書きし、Realtime確定でクリア
+  const [localSc, setLocalSc] = useState<
+    Partial<Pick<TableRow, "sc_started_at" | "sc_chips_used">>
+  >({});
   const [stoppedAt, setStoppedAt] = useState<number | null>(null);
+  const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const autoExtendRef = useRef<string | null>(null);
 
-  // Realtime 確定でローカル状態をリセット
+  // Realtime 確定でローカルオーバーライドをリセット
   useEffect(() => {
+    setLocalSc({});
     setIsPending(false);
-    setLocalChips(null);
   }, [table.sc_started_at, table.sc_chips_used]);
 
-  // running 以外になったら stoppedAt をクリア（リセット後）
+  // displayTable: DB 値にローカル上書きを重ねる
+  const displayTable = { ...table, ...localSc } as Pick<
+    TableRow,
+    "sc_started_at" | "sc_chips_used"
+  >;
+  const display = computeShotClockDisplay(displayTable, event, now);
+
+  // stopped 以外になったら stoppedAt をクリア
   useEffect(() => {
     if (display.phase !== "stopped") setStoppedAt(null);
   }, [display.phase]);
 
-  // 残り 0 で自動延長
+  // 残り 0 で自動延長（楽観的更新つき）
   useEffect(() => {
-    if (display.phase !== "running" || display.remaining > 0) return;
-    if (autoExtendRef.current === table.sc_started_at) return;
-    autoExtendRef.current = table.sc_started_at;
-    setLocalChips((table.sc_chips_used ?? 0) + 1);
+    const currentStartedAt = displayTable.sc_started_at;
+    if (display.phase !== "running" || display.remaining > 0 || !currentStartedAt) return;
+    if (autoExtendRef.current === currentStartedAt) return;
+
+    const newStartedAt = new Date(
+      new Date(currentStartedAt).getTime() + event.chip_seconds * 1000
+    ).toISOString();
+    const newChips = (displayTable.sc_chips_used ?? 0) + 1;
+
+    // autoExtendRef を先に更新して二重発火を防ぐ
+    autoExtendRef.current = newStartedAt;
+    setLocalSc({ sc_started_at: newStartedAt, sc_chips_used: newChips });
+
     postJson("/api/shot-clock/extend", { tableId }).catch((err) => {
       setError(err instanceof Error ? err.message : "自動延長に失敗しました");
-      setLocalChips(null);
+      setLocalSc({});
     });
-  }, [display.phase, display.remaining, table.sc_started_at, table.sc_chips_used, tableId]);
-
-  const displayChips = localChips ?? display.chipsUsed;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [display.phase, display.remaining, displayTable.sc_started_at]);
 
   // 右ゾーン: START（idle）/ RESET+即スタート（それ以外）
   const handleRight = useCallback(async () => {
     if (isPending) return;
     setError(null);
     setIsPending(true);
+    setStoppedAt(null);
+    // 楽観的: 即座にカウントダウン開始
+    setLocalSc({ sc_started_at: new Date().toISOString(), sc_chips_used: 0 });
     try {
-      // start API はリセット+スタートを兼ねる（sc_chips_used=0, sc_started_at=now）
       await postJson("/api/shot-clock/start", { tableId });
-      setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setLocalSc({});
+    } finally {
       setIsPending(false);
     }
   }, [isPending, tableId]);
 
-  // 左上ゾーン: STOP（running 時のみ）—— タップ時点の残り秒数を保存
+  // 左上: STOP（running 時）
   const handleStop = useCallback(async () => {
     if (isPending || display.phase !== "running") return;
     setError(null);
-    setStoppedAt(display.remaining); // タップ瞬間の残り秒数を凍結
+    const frozen = display.remaining;
+    // 楽観的: 即座に凍結表示
+    setStoppedAt(frozen);
+    setLocalSc({ sc_started_at: null, sc_chips_used: displayTable.sc_chips_used ?? 0 });
     setIsPending(true);
     try {
       await postJson("/api/shot-clock/stop", { tableId });
-      setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setLocalSc({});
       setStoppedAt(null);
+    } finally {
       setIsPending(false);
     }
-  }, [display.phase, display.remaining, isPending, tableId]);
+  }, [display.phase, display.remaining, displayTable.sc_chips_used, isPending, tableId]);
 
-  // 左上ゾーン: RESUME（stopped かつ stoppedAt がある時）
+  // 左上: RESUME（stopped 時）
   const handleResume = useCallback(async () => {
     if (isPending || display.phase !== "stopped" || stoppedAt === null) return;
     setError(null);
+    const elapsed = Math.max(0, event.shot_clock_seconds - stoppedAt);
+    const newStartedAt = new Date(Date.now() - elapsed * 1000).toISOString();
+    // 楽観的: 即座に再開
+    setLocalSc({ sc_started_at: newStartedAt, sc_chips_used: displayTable.sc_chips_used });
     setIsPending(true);
     try {
       await postJson("/api/shot-clock/resume", { tableId, remainingSeconds: stoppedAt });
-      setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
+      setLocalSc({});
+    } finally {
       setIsPending(false);
     }
-  }, [display.phase, isPending, tableId, stoppedAt]);
+  }, [display.phase, displayTable.sc_chips_used, event.shot_clock_seconds, isPending, stoppedAt, tableId]);
 
-  // 左下ゾーン: 時間追加（running 時のみ）
+  // 左下: 時間追加（running 時）
   const handleExtend = useCallback(async () => {
-    if (isPending || display.phase !== "running") return;
+    if (isPending || display.phase !== "running" || !displayTable.sc_started_at) return;
     setError(null);
-    setLocalChips((table.sc_chips_used ?? 0) + 1);
+    const newStartedAt = new Date(
+      new Date(displayTable.sc_started_at).getTime() + event.chip_seconds * 1000
+    ).toISOString();
+    const newChips = (displayTable.sc_chips_used ?? 0) + 1;
+    // 楽観的: 即座に秒数追加
+    setLocalSc({ sc_started_at: newStartedAt, sc_chips_used: newChips });
     setIsPending(true);
     try {
       await postJson("/api/shot-clock/extend", { tableId });
-      setTimeout(() => setIsPending(false), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "エラーが発生しました");
-      setLocalChips(null);
+      setLocalSc({});
+    } finally {
       setIsPending(false);
     }
-  }, [display.phase, isPending, tableId, table.sc_chips_used]);
+  }, [display.phase, displayTable.sc_started_at, displayTable.sc_chips_used, event.chip_seconds, isPending, tableId]);
 
   return (
     <div className="relative flex h-screen w-full overflow-hidden bg-sky-700">
@@ -149,7 +182,7 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
         </div>
       )}
 
-      {/* 左列（上: STOP / 下: 時間追加） */}
+      {/* 左列（上: STOP/RESUME / 下: 時間追加） */}
       <div className="flex flex-1 flex-col">
         {/* 左上: STOP（running）/ RESUME（stopped） */}
         <div
@@ -228,9 +261,9 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
             >
               {fmt(display.remaining)}
             </p>
-            {displayChips > 0 && (
+            {display.chipsUsed > 0 && (
               <p className="mt-3 text-3xl font-bold text-white/80">
-                +{displayChips}枚
+                +{display.chipsUsed}枚
               </p>
             )}
           </div>
@@ -238,7 +271,6 @@ export function ShotClockDealerScreen({ tableId, tableLabel, event, initialTable
 
         {display.phase === "stopped" && (
           <div className="flex flex-col items-center gap-3">
-            {/* stoppedAt: タップ時点の秒数を凍結表示 */}
             <p
               className="font-bold tabular-nums leading-none text-white/60"
               style={{ fontSize: "clamp(80px, 22vw, 180px)" }}
