@@ -65,6 +65,23 @@ export type TimerEventLogRow = {
   created_at: string;
 };
 
+// マイハンドトナメ
+export type MyHandSessionRow = {
+  id: string;
+  name: string;
+  display_access_token: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type MyHandPlayerRow = {
+  id: string;
+  session_id: string;
+  player_name: string;
+  my_hand: string;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -96,6 +113,18 @@ export type Database = {
         Row: TimerEventLogRow;
         Insert: Partial<TimerEventLogRow>;
         Update: Partial<TimerEventLogRow>;
+        Relationships: [];
+      };
+      my_hand_sessions: {
+        Row: MyHandSessionRow;
+        Insert: Partial<MyHandSessionRow>;
+        Update: Partial<MyHandSessionRow>;
+        Relationships: [];
+      };
+      my_hand_players: {
+        Row: MyHandPlayerRow;
+        Insert: Partial<MyHandPlayerRow>;
+        Update: Partial<MyHandPlayerRow>;
         Relationships: [];
       };
     };
